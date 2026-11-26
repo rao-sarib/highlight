@@ -1,0 +1,178 @@
+# ─────────────────────────────────────────────────────────────────────────
+# ORACLE CLOUD ALWAYS FREE (ARM / aarch64) — BACKEND-ONLY compose.
+#
+#   Frontend (Next.js)            -> Netlify (free, separate deploy)
+#   Backend + Worker + Postgres
+#   + Redis + Temporal            -> THIS VM (VM.Standard.A1.Flex, 2 OCPU / 12 GB)
+#
+# Replaces docker-compose.ec2.yml now that the AWS credits are gone.
+# Architecture is unchanged — same services, same Temporal workflows — so the
+# SRS/thesis description still matches what is deployed.
+#
+# Differences from docker-compose.ec2.yml, and why:
+#   • db pinned to pgvector/pgvector:pg16. ankane/pgvector is deprecated and
+#     ":latest" is unpinned — a silent major-version bump would break a live
+#     demo. Both publish arm64. Safe to switch because the database is fresh.
+#   • Postgres tuned for a 12 GB box (the EC2 defaults assumed a small shape).
+#   • temporal-ui port is NOT published. It has no authentication; anyone who
+#     found port 8088 could read and cancel your workflows. Reach it over an
+#     SSH tunnel instead — see docs/DEPLOY_ORACLE.md.
+#   • Health checks + ordered startup. On 2 OCPUs Temporal routinely wins the
+#     race against Postgres and crash-loops; depends_on alone does not fix it.
+#   • No bind mount over /app. The EC2 file mounted ./backend:/app, which
+#     shadowed the built image and made the Docker build pointless. Code now
+#     comes from the image: `git pull && docker compose ... up -d --build`.
+#
+# Run:
+#   docker compose -f docker-compose.oracle.yml up -d --build
+# ─────────────────────────────────────────────────────────────────────────
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: highlight_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: highlight_seo
+    # Sized for a 12 GB Always Free shape. Also keeps resident memory well
+    # above Oracle's 20%-of-RAM idle threshold (see docs/DEPLOY_ORACLE.md).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=2GB
+      - -c
+      - effective_cache_size=6GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - max_connections=100
+    shm_size: 2gb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d highlight_seo"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  redis:
+    image: redis:alpine
+    container_name: highlight_redis
+    restart: always
+    # NOTE: nothing in backend/app actually connects to Redis today — it exists
+    # only as REDIS_URL in app/core/config.py. Kept so the running stack matches
+    # the documented architecture. Costs ~10 MB.
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    container_name: highlight_temporal
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_SEEDS: db
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/config/dynamicconfig/docker.yaml
+    # No healthcheck here on purpose. The startup race this file fixes is
+    # Temporal beating Postgres to the socket, and that is already solved by
+    # `depends_on: db: condition: service_healthy` above. A healthcheck here
+    # would have to assume a particular CLI (tctl) exists inside the image;
+    # if it did not, the container would sit permanently "unhealthy" while
+    # working fine, which is worse than no healthcheck at all.
+
+  temporal-ui:
+    image: temporalio/ui:2.34.0
+    container_name: highlight_temporal_ui
+    restart: unless-stopped
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_UI_PORT: 8088
+    # Deliberately bound to loopback only: unauthenticated UI.
+    # View it with:  ssh -L 8088:localhost:8088 ubuntu@<VM_IP>
+    ports:
+      - "127.0.0.1:8088:8088"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: highlight-backend:local
+    container_name: highlight_backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/highlight_seo
+      REDIS_URL: redis://redis:6379/0
+      TEMPORAL_SERVER_URL: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TASK_QUEUE: highlight-seo-task-queue
+    depends_on:
+      db:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: highlight-backend:local
+    container_name: highlight_worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.temporal.worker"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/highlight_seo
+      REDIS_URL: redis://redis:6379/0
+      TEMPORAL_SERVER_URL: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TASK_QUEUE: highlight-seo-task-queue
+    depends_on:
+      db:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+
+  # Holds enough memory to keep the host above Oracle's 20% idle threshold, so
+  # the instance is never deemed idle and reclaimed. Costs no CPU, no bandwidth
+  # and no API credits. See docs/DEPLOY_ORACLE.md section 9.
+  # Remove this service if you ever move off Oracle Always Free.
+  keepalive:
+    image: python:3.13-slim
+    container_name: highlight_keepalive
+    restart: always
+    command: ["python", "-u", "/keepalive_ballast.py"]
+    environment:
+      KEEPALIVE_TARGET_PCT: "35"
+      KEEPALIVE_MAX_PCT: "50"
+      KEEPALIVE_TOUCH_SECONDS: "300"
+    volumes:
+      - ./scripts/keepalive_ballast.py:/keepalive_ballast.py:ro
+
+volumes:
+  pgdata:

@@ -1,0 +1,35 @@
+# Normalise line endings so files behave the same on Windows, Linux and in CI.
+#
+# Without this, a Windows checkout with core.autocrlf=true can produce CRLF
+# shell scripts. Linux then fails them with:
+#     /usr/bin/env: 'bash\r': No such file or directory
+# which is a confusing way to learn about line endings on a production server.
+
+# Default: let git decide, normalise text to LF in the repository.
+* text=auto eol=lf
+
+# Must be LF — these are executed on Linux (the Oracle VM, Docker, CI).
+*.sh            text eol=lf
+*.py            text eol=lf
+*.yml           text eol=lf
+*.yaml          text eol=lf
+Dockerfile      text eol=lf
+Caddyfile       text eol=lf
+.env.example    text eol=lf
+
+# Must keep CRLF — Windows-only files.
+*.bat           text eol=crlf
+*.cmd           text eol=crlf
+*.ps1           text eol=crlf
+
+# Binary: never touch.
+*.png           binary
+*.jpg           binary
+*.jpeg          binary
+*.gif           binary
+*.ico           binary
+*.pdf           binary
+*.woff          binary
+*.woff2         binary
+*.zip           binary
+*.rar           binary

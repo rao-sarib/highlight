@@ -4,13 +4,17 @@
 # Run it with:
 #     powershell -ExecutionPolicy Bypass -File .\scripts\oracle_launch_retry.ps1
 #
-# It reads .oci-launch.env from the repository root (gitignored) for the OCIDs.
+# Reads .oci-launch.env from the repository root (gitignored) for the OCIDs.
 #
-# Why a .ps1 rather than reusing the bash script: the OCI CLI takes JSON for
-# --shape-config and --metadata, and getting that JSON through a PowerShell
-# paste intact is a reliable way to waste an evening. Here the JSON is written
-# to temp files and passed as file:// references, so nothing has to survive
-# quoting.
+# Two deliberate choices, both learned the hard way:
+#
+#   * No backticks anywhere. Backtick line-continuation breaks if a single
+#     space follows it, and the resulting parse error points at a line far
+#     from the real one. Parameters are splatted instead.
+#
+#   * JSON for --shape-config and --metadata is written to temp files and
+#     passed as file:// references rather than inline, because getting JSON
+#     through PowerShell quoting intact is not worth the risk.
 
 $ErrorActionPreference = 'Stop'
 
@@ -19,27 +23,35 @@ $EnvFile  = Join-Path $RepoRoot '.oci-launch.env'
 $OciExe   = Join-Path $env:USERPROFILE 'lib\oracle-cli\Scripts\oci.exe'
 
 if (-not (Test-Path $OciExe)) {
-    $fallback = (Get-Command oci -ErrorAction SilentlyContinue)
-    if ($fallback) { $OciExe = $fallback.Source }
-    else { Write-Host "ERROR: oci.exe not found at $OciExe" -ForegroundColor Red; exit 1 }
-}
-if (-not (Test-Path $EnvFile)) {
-    Write-Host "ERROR: config not found at $EnvFile" -ForegroundColor Red; exit 1
+    $found = Get-Command oci -ErrorAction SilentlyContinue
+    if ($found) {
+        $OciExe = $found.Source
+    }
+    else {
+        Write-Host "ERROR: oci.exe not found at $OciExe" -ForegroundColor Red
+        exit 1
+    }
 }
 
-# Parse the KEY=VALUE env file, skipping comments and blanks.
+if (-not (Test-Path $EnvFile)) {
+    Write-Host "ERROR: config not found at $EnvFile" -ForegroundColor Red
+    exit 1
+}
+
+# Parse the KEY=VALUE config, skipping comments and blank lines.
 $cfg = @{}
 foreach ($line in Get-Content $EnvFile) {
-    $t = $line.Trim()
-    if ($t -eq '' -or $t.StartsWith('#')) { continue }
-    $i = $t.IndexOf('=')
-    if ($i -lt 1) { continue }
-    $cfg[$t.Substring(0, $i).Trim()] = $t.Substring($i + 1).Trim()
+    $trimmed = $line.Trim()
+    if ($trimmed -eq '' -or $trimmed.StartsWith('#')) { continue }
+    $split = $trimmed.IndexOf('=')
+    if ($split -lt 1) { continue }
+    $cfg[$trimmed.Substring(0, $split).Trim()] = $trimmed.Substring($split + 1).Trim()
 }
 
-foreach ($k in @('COMPARTMENT_ID','AVAILABILITY_DOMAIN','SUBNET_ID','IMAGE_ID','SSH_PUBLIC_KEY_FILE')) {
-    if (-not $cfg.ContainsKey($k) -or [string]::IsNullOrWhiteSpace($cfg[$k])) {
-        Write-Host "ERROR: $k is missing from $EnvFile" -ForegroundColor Red; exit 1
+foreach ($required in @('COMPARTMENT_ID', 'AVAILABILITY_DOMAIN', 'SUBNET_ID', 'IMAGE_ID', 'SSH_PUBLIC_KEY_FILE')) {
+    if (-not $cfg.ContainsKey($required) -or [string]::IsNullOrWhiteSpace($cfg[$required])) {
+        Write-Host "ERROR: $required is missing from $EnvFile" -ForegroundColor Red
+        exit 1
     }
 }
 
@@ -48,7 +60,8 @@ if (-not [System.IO.Path]::IsPathRooted($keyPath)) {
     $keyPath = Join-Path $RepoRoot ($keyPath -replace '^\./', '')
 }
 if (-not (Test-Path $keyPath)) {
-    Write-Host "ERROR: public key not found: $keyPath" -ForegroundColor Red; exit 1
+    Write-Host "ERROR: public key not found: $keyPath" -ForegroundColor Red
+    exit 1
 }
 
 $displayName = if ($cfg['DISPLAY_NAME']) { $cfg['DISPLAY_NAME'] } else { 'highlight-backend' }
@@ -56,92 +69,117 @@ $shape       = if ($cfg['SHAPE'])        { $cfg['SHAPE'] }        else { 'VM.Sta
 $ocpus       = if ($cfg['OCPUS'])        { [int]$cfg['OCPUS'] }   else { 1 }
 $memoryGb    = if ($cfg['MEMORY_GB'])    { [int]$cfg['MEMORY_GB'] } else { 6 }
 
-# JSON goes via files so no quoting has to survive the command line.
-$tmp         = Join-Path $env:TEMP 'oci-launch'
+$tmp = Join-Path $env:TEMP 'oci-launch'
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-$shapeFile   = Join-Path $tmp 'shape-config.json'
-$metaFile    = Join-Path $tmp 'metadata.json'
-$outFile     = Join-Path $tmp 'out.json'
-$errFile     = Join-Path $tmp 'err.txt'
+$shapeFile = Join-Path $tmp 'shape-config.json'
+$metaFile  = Join-Path $tmp 'metadata.json'
+$outFile   = Join-Path $tmp 'out.json'
+$errFile   = Join-Path $tmp 'err.txt'
+$ipFile    = Join-Path $tmp 'ip.txt'
+$ipErrFile = Join-Path $tmp 'iperr.txt'
 
-@{ ocpus = $ocpus; memoryInGBs = $memoryGb } | ConvertTo-Json -Compress |
-    Set-Content -Path $shapeFile -Encoding ascii
-@{ ssh_authorized_keys = ((Get-Content $keyPath -Raw).Trim()) } | ConvertTo-Json -Compress |
-    Set-Content -Path $metaFile -Encoding ascii
+@{ ocpus = $ocpus; memoryInGBs = $memoryGb } | ConvertTo-Json -Compress | Set-Content -Path $shapeFile -Encoding ascii
+@{ ssh_authorized_keys = (Get-Content $keyPath -Raw).Trim() } | ConvertTo-Json -Compress | Set-Content -Path $metaFile -Encoding ascii
 
-$args = @(
-    'compute','instance','launch',
+$launchArgs = @(
+    'compute', 'instance', 'launch',
     '--availability-domain', $cfg['AVAILABILITY_DOMAIN'],
     '--compartment-id',      $cfg['COMPARTMENT_ID'],
     '--shape',               $shape,
-    '--shape-config',        ('file://' + ($shapeFile -replace '\\','/')),
+    '--shape-config',        ('file://' + ($shapeFile -replace '\\', '/')),
     '--image-id',            $cfg['IMAGE_ID'],
     '--subnet-id',           $cfg['SUBNET_ID'],
     '--assign-public-ip',    'true',
     '--display-name',        $displayName,
-    '--metadata',            ('file://' + ($metaFile -replace '\\','/'))
+    '--metadata',            ('file://' + ($metaFile -replace '\\', '/'))
 )
 
-Write-Host "=============================================================="
-Write-Host " Launching $displayName  ($ocpus OCPU, $memoryGb GB, $shape)"
-Write-Host " Capacity frees up unpredictably. Leave this window open."
-Write-Host " Press Ctrl+C to stop."
-Write-Host "=============================================================="
+$launchSplat = @{
+    FilePath               = $OciExe
+    ArgumentList           = $launchArgs
+    NoNewWindow            = $true
+    Wait                   = $true
+    PassThru               = $true
+    RedirectStandardOutput = $outFile
+    RedirectStandardError  = $errFile
+}
 
-$backoff    = 300      # seconds to wait after a 429, doubles up to 30 min
+Write-Host '=============================================================='
+Write-Host " Launching $displayName  ($ocpus OCPU, $memoryGb GB, $shape)"
+Write-Host ' Capacity frees up unpredictably. Leave this window open.'
+Write-Host ' Press Ctrl+C to stop.'
+Write-Host '=============================================================='
+
+$backoff    = 300
 $backoffMax = 1800
-$interval   = 90       # seconds to wait after an out-of-capacity reply
+$interval   = 90
 $attempt    = 0
 
 while ($true) {
     $attempt++
-    Write-Host -NoNewline ("[{0}] attempt {1} ... " -f (Get-Date -Format 'HH:mm:ss'), $attempt)
+    Write-Host -NoNewline ('[{0}] attempt {1} ... ' -f (Get-Date -Format 'HH:mm:ss'), $attempt)
 
-    $p = Start-Process -FilePath $OciExe -ArgumentList $args -NoNewWindow -Wait -PassThru `
-         -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    $proc = Start-Process @launchSplat
 
-    if ($p.ExitCode -eq 0) {
-        Write-Host "SUCCESS" -ForegroundColor Green
-        $json = Get-Content $outFile -Raw | ConvertFrom-Json
-        $id   = $json.data.id
-        Write-Host "`nInstance OCID: $id"
-        Write-Host "Waiting for the public IP..."
+    if ($proc.ExitCode -eq 0) {
+        Write-Host 'SUCCESS' -ForegroundColor Green
+        $instanceId = (Get-Content $outFile -Raw | ConvertFrom-Json).data.id
+        Write-Host ''
+        Write-Host "Instance OCID: $instanceId"
+        Write-Host 'Waiting for the public IP...'
+
+        $vnicArgs = @(
+            'compute', 'instance', 'list-vnics',
+            '--instance-id', $instanceId,
+            '--query', 'data[0]."public-ip"',
+            '--raw-output'
+        )
+        $vnicSplat = @{
+            FilePath               = $OciExe
+            ArgumentList           = $vnicArgs
+            NoNewWindow            = $true
+            Wait                   = $true
+            PassThru               = $true
+            RedirectStandardOutput = $ipFile
+            RedirectStandardError  = $ipErrFile
+        }
+
         for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Seconds 5
-            $ipOut = Join-Path $tmp 'ip.txt'
-            $vp = Start-Process -FilePath $OciExe -NoNewWindow -Wait -PassThru `
-                  -ArgumentList @('compute','instance','list-vnics','--instance-id',$id,
-                                  '--query','data[0]."public-ip"','--raw-output') `
-                  -RedirectStandardOutput $ipOut -RedirectStandardError (Join-Path $tmp 'iperr.txt')
-            if ($vp.ExitCode -eq 0) {
-                $ip = (Get-Content $ipOut -Raw).Trim()
+            $vnic = Start-Process @vnicSplat
+            if ($vnic.ExitCode -eq 0) {
+                $ip = (Get-Content $ipFile -Raw).Trim()
                 if ($ip -and $ip -ne 'null') {
-                    Write-Host "`n   PUBLIC IP: $ip" -ForegroundColor Green
-                    Write-Host "`n   Send this IP to Claude.`n"
+                    Write-Host ''
+                    Write-Host "   PUBLIC IP: $ip" -ForegroundColor Green
+                    Write-Host ''
+                    Write-Host '   Send this IP to Claude.'
+                    Write-Host ''
                     exit 0
                 }
             }
         }
-        Write-Host "Launched, but no public IP yet — check the console."
+        Write-Host 'Launched, but no public IP yet - check the console.'
         exit 0
     }
 
-    $err = if (Test-Path $errFile) { Get-Content $errFile -Raw } else { '' }
+    $stderrText = ''
+    if (Test-Path $errFile) { $stderrText = Get-Content $errFile -Raw }
 
-    if ($err -match '(?i)out of host capacity') {
-        Write-Host "no capacity"
+    if ($stderrText -match '(?i)out of host capacity') {
+        Write-Host 'no capacity'
         $backoff = 300
         Start-Sleep -Seconds $interval
     }
-    elseif ($err -match '(?i)TooManyRequests') {
-        Write-Host ("rate limited - waiting {0}s" -f $backoff) -ForegroundColor Yellow
+    elseif ($stderrText -match '(?i)TooManyRequests') {
+        Write-Host ('rate limited - waiting {0}s' -f $backoff) -ForegroundColor Yellow
         Start-Sleep -Seconds $backoff
         $backoff = [Math]::Min($backoff * 2, $backoffMax)
     }
     else {
-        Write-Host "REAL ERROR:" -ForegroundColor Red
-        Write-Host $err
-        Write-Host "`nStopping - retrying will not fix this." -ForegroundColor Red
+        Write-Host 'REAL ERROR:' -ForegroundColor Red
+        Write-Host $stderrText
+        Write-Host 'Stopping - retrying will not fix this.' -ForegroundColor Red
         exit 1
     }
 }

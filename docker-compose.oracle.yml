@@ -35,21 +35,23 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: highlight_seo
-    # Sized for a 12 GB Always Free shape. Also keeps resident memory well
-    # above Oracle's 20%-of-RAM idle threshold (see docs/DEPLOY_ORACLE.md).
+    # Sized for a 6 GB Always Free shape (1 OCPU / 6 GB), which is what Dubai
+    # capacity actually allowed. If you later resize the instance to 2 OCPU /
+    # 12 GB, double these: shared_buffers=2GB, effective_cache_size=6GB,
+    # shm_size: 2gb.
     command:
       - postgres
       - -c
-      - shared_buffers=2GB
+      - shared_buffers=1GB
       - -c
-      - effective_cache_size=6GB
+      - effective_cache_size=3GB
       - -c
-      - work_mem=16MB
+      - work_mem=8MB
       - -c
-      - maintenance_work_mem=512MB
+      - maintenance_work_mem=256MB
       - -c
-      - max_connections=100
-    shm_size: 2gb
+      - max_connections=50
+    shm_size: 1gb
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -168,6 +170,10 @@ services:
     restart: always
     command: ["python", "-u", "/keepalive_ballast.py"]
     environment:
+      # The script reads the host's real memory at startup and sizes itself, so
+      # these percentages work unchanged on a 6 GB or a 12 GB shape. On 6 GB the
+      # stack alone already clears Oracle's 20% line, so it usually allocates
+      # only its 64 MB floor — it is insurance, not a constant cost.
       KEEPALIVE_TARGET_PCT: "35"
       KEEPALIVE_MAX_PCT: "50"
       KEEPALIVE_TOUCH_SECONDS: "300"

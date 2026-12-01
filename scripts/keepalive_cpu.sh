@@ -10,6 +10,12 @@
 # This is pure waste — it computes nothing. Only enable it if you want a second
 # line of defence behind the memory ballast, which costs nothing to run.
 #
+# DO NOT RUN THIS ON A 1-OCPU INSTANCE. With a single core, the busy loop takes
+# 100% of the only CPU the machine has, so the API stops responding for the full
+# 90 seconds, every 15 minutes. On 1 OCPU the memory ballast is the whole
+# defence — and it is enough, because the stack by itself already holds more
+# than 20% of 6 GB.
+#
 # Install (on the VM):
 #   chmod +x ~/highlight/scripts/keepalive_cpu.sh
 #   crontab -e

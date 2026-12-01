@@ -47,7 +47,7 @@ Temporal Cloud is also not an option: no free tier, $150 credit for 90 days.
 | Shape | `VM.Standard.A1.Flex` |
 | OCPUs | 2 |
 | Memory | 12 GB |
-| Image | Canonical Ubuntu 24.04 (**aarch64** build) |
+| Image | **Canonical Ubuntu 24.04 Minimal aarch64** — Oracle offers no non-Minimal 24.04 ARM image. Do not take 26.04: the old EC2 host ran it and had no `docker-compose-plugin` apt package. |
 | Boot volume | 50 GB (Always Free allows 200 GB total block storage) |
 | Public IP | Assign. Reserve it so it survives instance restarts. |
 | SSH key | Download the private key and keep it — it cannot be re-downloaded. |
@@ -85,6 +85,11 @@ curl -v --max-time 10 http://<VM_PUBLIC_IP>:8000/health
 Only if that times out (filtered, rather than returning an app error):
 
 ```bash
+# Ubuntu *Minimal* images — which are the only Ubuntu 24.04 ARM images Oracle
+# offers — do not ship netfilter-persistent, so install it first.
+# Answer "yes" when it asks whether to save current IPv4/IPv6 rules.
+sudo apt-get update && sudo apt-get install -y iptables-persistent
+
 sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 8000 -j ACCEPT
 sudo netfilter-persistent save
 ```
@@ -98,7 +103,10 @@ with Docker's own chains.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y ca-certificates curl git
+# nano and cron are listed explicitly because the Ubuntu Minimal image may not
+# have them, and you need nano to write .env and cron for the CPU keep-alive.
+# Installing a package that is already present is a harmless no-op.
+sudo apt-get install -y ca-certificates curl git nano cron
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc

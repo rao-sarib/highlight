@@ -56,6 +56,15 @@ for required in COMPARTMENT_ID AVAILABILITY_DOMAIN SUBNET_ID IMAGE_ID SSH_PUBLIC
     fi
 done
 
+# A relative key path in .oci-launch.env is resolved against the repository
+# root, not the current directory, so the script works from anywhere. Without
+# this it only runs when invoked from the repo root — a pointless way to lose
+# an overnight run.
+case "$SSH_PUBLIC_KEY_FILE" in
+    /* | [A-Za-z]:*) ;;                                   # already absolute
+    *) SSH_PUBLIC_KEY_FILE="$SCRIPT_DIR/../$SSH_PUBLIC_KEY_FILE" ;;
+esac
+
 if [ ! -f "$SSH_PUBLIC_KEY_FILE" ]; then
     echo "ERROR: public key not found: $SSH_PUBLIC_KEY_FILE" >&2
     exit 1

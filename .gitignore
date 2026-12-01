@@ -67,3 +67,6 @@ Thumbs.db
 *.ppk
 id_rsa
 id_ed25519
+
+# OCI launch config — contains tenancy/subnet OCIDs, keep out of a public repo.
+.oci-launch.env

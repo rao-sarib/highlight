@@ -54,3 +54,16 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# ══════════════════════════════════════════════════════════════════════════
+#  SSH keys and certificates — NEVER commit a private key.
+#  This repository is public. A leaked private key gives anyone who finds it
+#  shell access to the production server.
+# ══════════════════════════════════════════════════════════════════════════
+.ssh-oracle/
+.ssh/
+*.key
+*.pem
+*.ppk
+id_rsa
+id_ed25519

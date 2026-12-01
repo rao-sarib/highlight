@@ -21,14 +21,21 @@
 #   Copy .oci-launch.env.example and fill it in.
 #
 # Usage:
-#   ./scripts/oracle_launch_retry.sh            # retry forever, 30s apart
-#   ./scripts/oracle_launch_retry.sh 15         # retry every 15 seconds
-#   ./scripts/oracle_launch_retry.sh 30 200     # 30s apart, give up after 200
+#   ./scripts/oracle_launch_retry.sh            # retry forever, 90s apart
+#   ./scripts/oracle_launch_retry.sh 120        # retry every 120 seconds
+#   ./scripts/oracle_launch_retry.sh 90 200     # 90s apart, give up after 200
+#
+# Do not shorten the interval below ~60s. Oracle rate-limits LaunchInstance
+# per tenant and answers 429 TooManyRequests; asking faster does not win
+# capacity sooner, it just gets you throttled for longer.
 
 set -uo pipefail
 
-INTERVAL="${1:-30}"
+INTERVAL="${1:-90}"             # wait after an out-of-capacity reply
 MAX_ATTEMPTS="${2:-0}"          # 0 = unlimited
+BACKOFF_START=300               # first wait after a 429, seconds
+BACKOFF_MAX=1800                # cap the 429 backoff at 30 minutes
+backoff=$BACKOFF_START
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${OCI_LAUNCH_ENV:-$SCRIPT_DIR/../.oci-launch.env}"
@@ -72,6 +79,7 @@ echo " Launching $DISPLAY_NAME"
 echo "   shape    : $SHAPE  (${OCPUS} OCPU, ${MEMORY_GB} GB)"
 echo "   AD       : $AVAILABILITY_DOMAIN"
 echo "   retry    : every ${INTERVAL}s$([ "$MAX_ATTEMPTS" -gt 0 ] && echo ", max ${MAX_ATTEMPTS} attempts" || echo ", unlimited")"
+echo "   on 429   : back off ${BACKOFF_START}s, doubling to ${BACKOFF_MAX}s"
 echo "=============================================================="
 echo "Capacity frees up unpredictably. Leave this running."
 echo "Press Ctrl+C to stop."
@@ -131,18 +139,33 @@ while true; do
         exit 0
     fi
 
-    # Out of capacity is the expected failure. Anything else is a real problem
-    # and retrying it forever would just hide the message.
-    if echo "$output" | grep -qi "Out of host capacity\|OutOfCapacity\|500-InternalError"; then
+    # Three outcomes, and they need different waits.
+    #
+    #  * Out of capacity — expected. Wait the normal interval and ask again.
+    #  * TooManyRequests (429) — Oracle throttles LaunchInstance per tenant, and
+    #    hammering it makes the throttle worse rather than better. Back off
+    #    exponentially. This is retryable: treating it as fatal, as an earlier
+    #    version of this script did, stops the hunt for no reason.
+    #  * Anything else — a real misconfiguration. Stop, or the message gets
+    #    buried under an infinite retry.
+    if echo "$output" | grep -qi "Out of host capacity\|OutOfCapacity"; then
         echo "no capacity"
+        backoff=$BACKOFF_START
+        sleep "$INTERVAL"
+    elif echo "$output" | grep -qi "TooManyRequests\|\"status\": *429"; then
+        echo "rate limited — waiting ${backoff}s"
+        sleep "$backoff"
+        backoff=$((backoff * 2))
+        [ "$backoff" -gt "$BACKOFF_MAX" ] && backoff=$BACKOFF_MAX
+    elif echo "$output" | grep -qi "Aborted\|KeyboardInterrupt"; then
+        echo "interrupted"
+        exit 130
     else
-        echo "FAILED — this is not a capacity error:"
+        echo "FAILED — this is not a capacity or rate-limit error:"
         echo
         echo "$output"
         echo
         echo "Stopping, because retrying will not fix this."
         exit 1
     fi
-
-    sleep "$INTERVAL"
 done

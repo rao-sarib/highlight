@@ -1,0 +1,100 @@
+# ─────────────────────────────────────────────────────────────────────────
+# ORACLE ALWAYS FREE — DATA BOX  (VM.Standard.E2.1.Micro, 1 OCPU / 1 GB)
+#
+# Runs on highlight-amd-1 (private 10.0.0.244).
+#   Postgres + pgvector   :5432   — reachable only inside the VCN
+#   Temporal server       :7233   — reachable only inside the VCN
+#   Temporal UI           :8088   — loopback only, no authentication
+#
+# WHY TWO BOXES
+# Always Free gives two E2.1.Micro instances. Neither has the memory to run
+# the whole stack: Postgres and Temporal together want more than 952 MB once
+# the API and the worker are alongside them. Splitting data from application
+# uses the second free instance instead of paying for a bigger one, and keeps
+# the architecture in the SRS intact — same services, same workflows.
+#
+# The A1 ARM shape (2 OCPU / 12 GB) would have run everything on one box, but
+# Dubai has had no free A1 capacity for days. AMD micro capacity was available
+# immediately. If A1 ever frees up, consolidate back onto it.
+#
+# PORT BINDINGS are pinned to the private IP on purpose. The OCI Security List
+# already blocks 5432 and 7233 from the internet, but binding to 0.0.0.0 would
+# leave the database one firewall mistake away from being public. Two gates.
+#
+# Run:
+#   docker compose -f docker-compose.oracle-data.yml up -d
+# ─────────────────────────────────────────────────────────────────────────
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: highlight_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: highlight_seo
+    # Tuned for 952 MB. These are deliberately small: the box has 4 GB of swap,
+    # but a Postgres that swaps its shared buffers is slower than one that was
+    # never given them. Postgres also hosts Temporal's two databases here.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=40
+    shm_size: 256mb
+    ports:
+      - "${PRIVATE_IP:?set PRIVATE_IP in .env}:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d highlight_seo"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    container_name: highlight_temporal
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_SEEDS: db
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/config/dynamicconfig/docker.yaml
+      # Four shards instead of the default 512. Shard count is fixed for the
+      # life of the namespace and each one costs memory and a goroutine, which
+      # on a 1 GB box is the difference between running and thrashing. Four is
+      # ample for a single worker; raising it later means a fresh namespace.
+      NUM_HISTORY_SHARDS: 4
+    ports:
+      - "${PRIVATE_IP:?set PRIVATE_IP in .env}:7233:7233"
+
+  temporal-ui:
+    image: temporalio/ui:2.34.0
+    container_name: highlight_temporal_ui
+    restart: unless-stopped
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_UI_PORT: 8088
+    # Loopback only — this UI has no authentication and can cancel workflows.
+    # View it with:  ssh -L 8088:localhost:8088 ubuntu@<data box public IP>
+    ports:
+      - "127.0.0.1:8088:8088"
+
+volumes:
+  pgdata:

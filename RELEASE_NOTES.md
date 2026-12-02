@@ -46,7 +46,8 @@ following a full internal build-out and a subsequent "full-system test" hardenin
 - **Multi-engine GEO scoring**: citation detection across 4 independent AI answer engines with per-engine
   and blended Share-of-Voice metrics.
 - **Split production deployment**: Next.js frontend on Vercel/Netlify, FastAPI + Postgres + Temporal on
-  AWS EC2 via Docker Compose, same-origin API proxying (no CORS/mixed-content issues).
+  two Oracle Cloud Always Free instances via Docker Compose, same-origin API proxying (no
+  CORS/mixed-content issues).
 - **Cypress E2E coverage**: functional, security, performance, and compatibility test suites.
 
 ## Architecture
@@ -61,7 +62,7 @@ in the README for the full diagram.
 - No CI pipeline (GitHub Actions) is configured.
 - GA4 integration requires a manually provisioned Google Cloud service account (no self-serve OAuth flow).
 - Stripe billing runs in test-mode with a demo bypass button; production live-mode checkout is not wired up.
-- The EC2 backend is served over plain HTTP behind an internal proxy (no custom domain/HTTPS on the API
+- The backend is served over plain HTTP behind an internal proxy (no custom domain/HTTPS on the API
   origin itself).
 
 ## Future Improvements

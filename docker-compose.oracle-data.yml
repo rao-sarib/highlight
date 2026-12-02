@@ -47,7 +47,13 @@ services:
       - -c
       - maintenance_work_mem=64MB
       - -c
-      - max_connections=40
+      # Sized against what actually connects, not a guess. The API and the
+      # worker cap themselves at ten each (see backend/app/db/session.py), and
+      # Temporal is capped below at ten per store across two stores. Sixty
+      # leaves headroom for pg_dump, psql and a restarting container still
+      # holding its old connections. An earlier value of 40 was exhausted in
+      # normal use and locked everyone out, psql included.
+      - max_connections=60
     shm_size: 256mb
     ports:
       - "${PRIVATE_IP:?set PRIVATE_IP in .env}:5432:5432"
@@ -79,6 +85,13 @@ services:
       # on a 1 GB box is the difference between running and thrashing. Four is
       # ample for a single worker; raising it later means a fresh namespace.
       NUM_HISTORY_SHARDS: 4
+      # Temporal opens a pool per store, and it shares this PostgreSQL with the
+      # application. Left at the default of 20 per store it alone can take 40
+      # connections, which is most of the server. Ten is ample for one worker.
+      SQL_MAX_CONNS: 10
+      SQL_MAX_IDLE_CONNS: 4
+      SQL_VIS_MAX_CONNS: 10
+      SQL_VIS_MAX_IDLE_CONNS: 4
     ports:
       - "${PRIVATE_IP:?set PRIVATE_IP in .env}:7233:7233"
 

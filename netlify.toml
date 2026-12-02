@@ -2,10 +2,13 @@
 # Netlify config for the frontend (split architecture).
 #
 # Builds the Next.js app from frontend/ and proxies all /api/* requests to
-# the FastAPI backend running on EC2 — so the browser only ever talks to
+# the FastAPI backend on Oracle Cloud — so the browser only ever talks to
 # your Netlify domain (no CORS, no mixed-content, no IP in frontend code).
 #
-# Backend Elastic IP: 15.207.143.143 (EC2, ap-south-1)
+# Backend: 84.12.157.116 (Oracle Always Free, me-dubai-1, highlight-amd-2).
+# The AWS EC2 box this used to point at (15.207.143.143) is terminated.
+# Postgres and Temporal run on a second free instance, 10.0.0.244, reachable
+# only inside the VCN — see docker-compose.oracle-data.yml.
 # ─────────────────────────────────────────────────────────────────────────
 [build]
   base = "frontend"
@@ -21,6 +24,6 @@
 
 [[redirects]]
   from = "/api/*"
-  to = "http://15.207.143.143:8000/api/:splat"
+  to = "http://84.12.157.116:8000/api/:splat"
   status = 200
   force = true

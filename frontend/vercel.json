@@ -5,7 +5,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "http://15.207.143.143:8000/api/:path*"
+      "destination": "http://84.12.157.116:8000/api/:path*"
     }
   ]
 }

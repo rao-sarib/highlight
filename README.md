@@ -106,7 +106,7 @@ More screens — registration, backlinks, outreach email generation, content ref
 | Cache / Queue | Redis |
 | Containerisation | Docker + Docker Compose |
 | Testing / CI | pytest · Cypress · GitHub Actions |
-| Hosting (live) | Frontend on Vercel · Backend + Postgres + Temporal on AWS EC2 |
+| Hosting (live) | Frontend on Vercel · Backend + worker on one Oracle Always Free VM · Postgres + Temporal on a second |
 
 ## Architecture Overview
 
@@ -129,7 +129,7 @@ flowchart TD
     Workers --> AI
 ```
 
-The browser only ever talks to the Next.js frontend, which proxies API requests to the FastAPI backend. The backend reads/writes PostgreSQL directly, uses Redis for caching, and hands off long-running or scheduled work (audits, content generation, refresh cycles) to Temporal background workers — which also call OpenAI and write their results back to PostgreSQL. In production, the frontend is deployed on Vercel and the backend/database/workers run together on a single AWS EC2 host via Docker Compose.
+The browser only ever talks to the Next.js frontend, which proxies API requests to the FastAPI backend. The backend reads/writes PostgreSQL directly, uses Redis for caching, and hands off long-running or scheduled work (audits, content generation, refresh cycles) to Temporal background workers — which also call OpenAI and write their results back to PostgreSQL. In production, the frontend is deployed on Vercel and the rest runs on two Oracle Cloud Always Free instances via Docker Compose: one holds PostgreSQL and the Temporal server, the other the FastAPI backend and the Temporal worker. They are split because neither free instance has the memory for the whole stack; traffic between them stays inside the private network.
 
 **Database schema** is managed by SQLModel's `create_all()` plus a small set of idempotent `ALTER TABLE ... IF NOT EXISTS` statements in the startup lifespan (`backend/app/main.py`), rather than a migration tool. This keeps deployment to a single `git pull` + restart with no migration step, at the cost of no down-migrations or version history — a deliberate trade-off for a project of this size. Alembic would be the natural next step if the schema churned across multiple environments.
 

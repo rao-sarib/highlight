@@ -1,0 +1,76 @@
+# ─────────────────────────────────────────────────────────────────────────
+# ORACLE ALWAYS FREE — APP BOX  (VM.Standard.E2.1.Micro, 1 OCPU / 1 GB)
+#
+# Runs on highlight-amd-2 (public IP serves the API).
+#   FastAPI backend  :8000  — the only publicly reachable port
+#   Temporal worker         — no ports, outbound to the data box
+#   Redis            :6379  — loopback only
+#
+# Postgres and Temporal live on the data box; see docker-compose.oracle-data.yml
+# for why the stack is split across the two free instances.
+#
+# DATA_BOX_IP is the data box's PRIVATE address (10.0.0.x). Traffic between the
+# two instances stays inside the VCN, so it never touches the public internet
+# and costs nothing against the free egress allowance.
+#
+# Run:
+#   docker compose -f docker-compose.oracle-app.yml up -d --build
+# ─────────────────────────────────────────────────────────────────────────
+services:
+  redis:
+    image: redis:alpine
+    container_name: highlight_redis
+    restart: always
+    # Nothing in backend/app connects to Redis today — it exists only as
+    # REDIS_URL in app/core/config.py. Kept so the running stack matches the
+    # documented architecture. ~10 MB, and capped so it can never be the thing
+    # that pushes this box into swap.
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: highlight-backend:local
+    container_name: highlight_backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DATA_BOX_IP:?set DATA_BOX_IP in .env}:5432/highlight_seo
+      REDIS_URL: redis://redis:6379/0
+      TEMPORAL_SERVER_URL: ${DATA_BOX_IP:?set DATA_BOX_IP in .env}:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TASK_QUEUE: highlight-seo-task-queue
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: highlight-backend:local
+    container_name: highlight_worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.temporal.worker"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${DATA_BOX_IP:?set DATA_BOX_IP in .env}:5432/highlight_seo
+      REDIS_URL: redis://redis:6379/0
+      TEMPORAL_SERVER_URL: ${DATA_BOX_IP:?set DATA_BOX_IP in .env}:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TASK_QUEUE: highlight-seo-task-queue
+    depends_on:
+      - backend

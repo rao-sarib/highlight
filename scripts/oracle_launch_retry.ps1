@@ -153,7 +153,7 @@ while ($true) {
                     Write-Host ''
                     Write-Host "   PUBLIC IP: $ip" -ForegroundColor Green
                     Write-Host ''
-                    Write-Host '   Send this IP to Claude.'
+                    Write-Host '   Instance is up. Deploy the stack to this IP.'
                     Write-Host ''
                     exit 0
                 }

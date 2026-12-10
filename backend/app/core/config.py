@@ -3,6 +3,9 @@ Application configuration loaded from environment variables.
 Uses Pydantic BaseSettings so values are read from .env automatically.
 """
 
+from collections.abc import Iterable
+from typing import Any, ClassVar
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -125,6 +128,46 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="ignore",
     )
+
+    # ── Keeping secrets out of logs ───────────────────────────────────────
+    # Pydantic builds a model's repr from every field, so anything that
+    # printed this object printed every API key and the admin password with
+    # it. That is not hypothetical: an unrelated AttributeError raised while
+    # reading a setting put the whole set of them into a traceback during
+    # testing, and a traceback is exactly what ends up in a log file or an
+    # error report.
+    #
+    # The values themselves stay plain strings, so every caller reads them
+    # the way it always did. Only the printed form changes.
+    SECRET_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "SECRET_KEY",
+            "OPENAI_API_KEY",
+            "SERPER_API_KEY",
+            "SERPAPI_API_KEY",
+            "PERPLEXITY_API_KEY",
+            "GEMINI_API_KEY",
+            "ADMIN_PASSWORD",
+            "STRIPE_SECRET_KEY",
+            "STRIPE_WEBHOOK_SECRET",
+            "DATABASE_URL",
+            "REDIS_URL",
+        }
+    )
+
+    def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:
+        """Yield the fields for repr() and str(), with secrets masked.
+
+        An unset secret is shown as empty rather than masked, so that
+        "this is not configured" stays readable in a log. A set one is
+        reduced to its length, which is enough to tell a truncated or
+        whitespace-padded value from a correct one without revealing it.
+        """
+        for name, value in super().__repr_args__():
+            if name in self.SECRET_FIELDS and isinstance(value, str):
+                yield name, "" if not value else f"<redacted len={len(value)}>"
+            else:
+                yield name, value
 
 
 settings = Settings()

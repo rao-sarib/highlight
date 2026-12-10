@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 from temporalio.client import Client
 
-from app.api.dependencies import get_current_user, require_feature
+from app.api.dependencies import get_current_user, get_owned_project, require_feature
 from app.core.plans import FEATURE_FIXES, get_plan
 from app.db.session import get_db
 from app.models.page_audit import PageAudit
@@ -75,13 +75,6 @@ class SiteAuditSummary(BaseModel):
     pages: list[PageAuditRead] = []
 
 
-def _get_owned_project_or_404(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
 def _read_stored_audit(db: Session, project: Project) -> SiteAuditSummary:
     rows = db.exec(
         select(PageAudit)
@@ -131,7 +124,7 @@ async def audit_site(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature(FEATURE_FIXES)),
 ) -> SiteAuditSummary:
-    project = _get_owned_project_or_404(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     plan = get_plan(current_user.plan)
     # Cap synchronous crawls so the request stays responsive; the plan ceiling
     # still applies and is the real product limit.
@@ -151,7 +144,7 @@ def get_site_audit(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> SiteAuditSummary:
-    project = _get_owned_project_or_404(db, project_id, current_user.id)
+    project = get_owned_project(db, project_id, current_user.id)
     return _read_stored_audit(db, project)
 
 
@@ -165,7 +158,7 @@ async def run_seo_fixes_workflow(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature(FEATURE_FIXES)),
 ) -> FixesWorkflowResponse:
-    project = _get_owned_project_or_404(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     try:
         client = await _get_temporal_client()
     except Exception as exc:

@@ -10,14 +10,13 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
-from app.api.dependencies import get_current_user, require_feature
+from app.api.dependencies import get_current_user, get_owned_project, require_feature
 from app.core.plans import FEATURE_PROMPTS
 from app.db.session import get_db
-from app.models.project import Project
 from app.models.user import User
 from app.services.cache_service import get_cached, get_latest_for_feature, make_input_key, upsert_cached
 from app.services.llm_service import llm_service
@@ -42,20 +41,13 @@ class PromptOptimizationResponse(BaseModel):
     generated_at: datetime | None = None
 
 
-def _owned(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
 @router.post("/optimize", response_model=PromptOptimizationResponse, summary="Optimize prompts")
 async def optimize_prompts(
     body: PromptOptimizationRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature(FEATURE_PROMPTS)),
 ) -> PromptOptimizationResponse:
-    project = _owned(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     keyword = await resolve_keyword(project, body.keyword)
     input_key = make_input_key(keyword)
 
@@ -84,7 +76,7 @@ def latest_prompts(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> PromptOptimizationResponse:
-    _owned(db, project_id, current_user.id)
+    get_owned_project(db, project_id, current_user.id)
     row = get_latest_for_feature(db, project_id, FEATURE)
     if row is None:
         return PromptOptimizationResponse(keyword="", prompts=[])

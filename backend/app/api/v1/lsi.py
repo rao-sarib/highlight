@@ -15,14 +15,13 @@ import uuid
 from collections import Counter
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
-from app.api.dependencies import get_current_user, require_feature
+from app.api.dependencies import get_current_user, get_owned_project, require_feature
 from app.core.plans import FEATURE_LSI
 from app.db.session import get_db
-from app.models.project import Project
 from app.models.user import User
 from app.services.cache_service import get_cached, get_latest_for_feature, make_input_key, upsert_cached
 from app.services.llm_service import llm_service
@@ -65,13 +64,6 @@ class LSIKeywordResponse(BaseModel):
     generated_at: datetime | None = None
 
 
-def _get_owned_project_or_404(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
 def _frequency_fallback(chunks: list[str], keyword: str, limit: int) -> list[str]:
     """Legacy term-frequency extraction, kept as a resilience fallback."""
     seed_words = set(TOKEN_PATTERN.findall(keyword.lower()))
@@ -94,7 +86,7 @@ def latest_lsi(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> LSIKeywordResponse:
-    _get_owned_project_or_404(db, project_id, current_user.id)
+    get_owned_project(db, project_id, current_user.id)
     row = get_latest_for_feature(db, project_id, FEATURE)
     if row is None:
         return LSIKeywordResponse(project_id=project_id, keyword="")
@@ -107,7 +99,7 @@ async def suggest_lsi_keywords(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature(FEATURE_LSI)),
 ) -> LSIKeywordResponse:
-    project = _get_owned_project_or_404(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     keyword = await resolve_keyword(project, body.keyword)
     input_key = make_input_key(keyword, body.limit)
     if not body.force_refresh:

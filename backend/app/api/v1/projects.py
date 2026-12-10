@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlmodel import Session, delete, select
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_owned_project
 from app.db.session import get_db
 from app.core.plans import get_plan
 from app.models.content import Content
@@ -62,20 +62,6 @@ class ProjectRead(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
-
-
-def _get_owned_project_or_404(
-    db: Session,
-    project_id: uuid.UUID,
-    user_id: uuid.UUID,
-) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Project not found",
-        )
-    return project
 
 
 @router.get("", response_model=list[ProjectRead], summary="List current user's projects")
@@ -154,7 +140,7 @@ def get_project_context(
 ) -> ProjectContext:
     from app.services.project_context import effective_niche, has_audit, primary_keyword
 
-    project = _get_owned_project_or_404(db, project_id, current_user.id)
+    project = get_owned_project(db, project_id, current_user.id)
     return ProjectContext(
         project_id=project.id,
         niche=effective_niche(project),
@@ -172,7 +158,7 @@ def get_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ProjectRead:
-    project = _get_owned_project_or_404(db, project_id, current_user.id)
+    project = get_owned_project(db, project_id, current_user.id)
     return ProjectRead.model_validate(project)
 
 
@@ -183,7 +169,7 @@ def update_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ProjectRead:
-    project = _get_owned_project_or_404(db, project_id, current_user.id)
+    project = get_owned_project(db, project_id, current_user.id)
 
     if body.name is not None:
         project.name = body.name.strip()
@@ -223,7 +209,7 @@ def delete_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Response:
-    project = _get_owned_project_or_404(db, project_id, current_user.id)
+    project = get_owned_project(db, project_id, current_user.id)
     db.exec(delete(Embedding).where(Embedding.project_id == project_id))
     db.exec(delete(Content).where(Content.project_id == project_id))
     db.exec(delete(VisibilityScan).where(VisibilityScan.project_id == project_id))

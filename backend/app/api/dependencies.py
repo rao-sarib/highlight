@@ -13,6 +13,7 @@ from app.core.plans import get_plan
 from app.core.security import PWD_FP_CLAIM, decode_access_token, fingerprint_matches
 from app.db.session import get_db
 from app.models.admin import Admin
+from app.models.project import Project
 from app.models.user import User, UserRole
 from app.services.rbac_service import assert_role_allows
 
@@ -141,3 +142,25 @@ def verify_admin(
             detail="Admin privileges required",
         )
     return current_user
+
+
+def get_owned_project(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
+    """Return the caller's project, or 404 if it is missing or someone else's.
+
+    Twelve route modules each carried their own copy of this, under two
+    different names. They agreed, but only by luck: nothing stopped the next
+    one from checking existence and forgetting ownership, and a single
+    weakened copy is an authorization hole in whichever feature holds it.
+
+    404 rather than 403 is deliberate and must stay. Answering "forbidden"
+    for a project that exists but is not yours confirms the id is real, which
+    turns a guessed id into a yes/no oracle about other users' data. A missing
+    project and someone else's project have to be indistinguishable.
+    """
+    project = db.get(Project, project_id)
+    if project is None or project.owner_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Project not found",
+        )
+    return project

@@ -14,10 +14,9 @@ from sqlmodel import Session
 from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from app.api.dependencies import require_feature
+from app.api.dependencies import get_owned_project, require_feature
 from app.core.plans import FEATURE_REFRESH
 from app.db.session import get_db
-from app.models.project import Project
 from app.models.user import User
 from app.temporal.workflows.audit_workflow import AuditWorkflow, AuditWorkflowInput
 
@@ -41,13 +40,6 @@ class RefreshWorkflowResponse(BaseModel):
     status: str
 
 
-def _get_owned_project_or_404(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
 async def _get_temporal_client() -> Client:
     return await Client.connect(TEMPORAL_SERVER_URL, namespace=TEMPORAL_NAMESPACE)
 
@@ -58,7 +50,7 @@ async def schedule_content_refresh(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature(FEATURE_REFRESH)),
 ) -> RefreshWorkflowResponse:
-    project = _get_owned_project_or_404(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     workflow_id = f"refresh-project-{project.id}"
     unavailable = HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -123,7 +115,7 @@ async def refresh_status(
 ) -> RefreshStatusResponse:
     """Report whether a monthly refresh is already scheduled for this project, so
     the UI can show the confirmation card on load (not only after clicking)."""
-    project = _get_owned_project_or_404(db, project_id, current_user.id)
+    project = get_owned_project(db, project_id, current_user.id)
     workflow_id = f"refresh-project-{project.id}"
     not_scheduled = RefreshStatusResponse(
         scheduled=False, status="none", cron_schedule=DEFAULT_CRON_SCHEDULE, next_run=None

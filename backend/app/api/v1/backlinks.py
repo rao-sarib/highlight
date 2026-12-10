@@ -23,10 +23,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
-from app.api.dependencies import get_current_user, require_feature
+from app.api.dependencies import get_current_user, get_owned_project, require_feature
 from app.core.plans import FEATURE_BACKLINKS
 from app.db.session import get_db
-from app.models.project import Project
 from app.models.user import User
 from app.services.cache_service import get_cached, get_latest_for_feature, make_input_key, upsert_cached
 from app.services.llm_service import llm_service
@@ -109,13 +108,6 @@ class BacklinkOpportunityResponse(BaseModel):
     generated_at: datetime | None = None
 
 
-def _get_owned_project_or_404(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
 def _host_of(url: str) -> str:
     try:
         return urlparse(url).netloc.lower().removeprefix("www.")
@@ -133,7 +125,7 @@ def latest_backlinks(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BacklinkOpportunityResponse:
-    _get_owned_project_or_404(db, project_id, current_user.id)
+    get_owned_project(db, project_id, current_user.id)
     row = get_latest_for_feature(db, project_id, FEATURE)
     if row is None:
         return BacklinkOpportunityResponse(project_id=project_id, target_keyword="")
@@ -146,7 +138,7 @@ async def find_backlink_opportunities(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature(FEATURE_BACKLINKS)),
 ) -> BacklinkOpportunityResponse:
-    project = _get_owned_project_or_404(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     project_host = _host_of(project.url)
     keyword = await resolve_keyword(project, body.target_keyword)
 

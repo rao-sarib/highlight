@@ -216,6 +216,35 @@ DuckDNS subdomain at the VM, publish port 443, and put the existing `Caddyfile`
 in front with that hostname; Caddy fetches a Let's Encrypt certificate
 automatically.
 
+### 7a. Close the plaintext leg (HTTPS to the backend)
+
+The repository ships this as an opt-in override; nothing changes until you
+apply it.
+
+1. Create a DNS name for the API box (e.g. `highlight-api.duckdns.org`) with an
+   A record pointing at the VM's public IP.
+2. Open **80 and 443** in the OCI Security List and in iptables (same two layers
+   as §3). Port 80 is needed for the Let's Encrypt HTTP challenge.
+3. Add `API_DOMAIN=highlight-api.duckdns.org` to `.env`.
+4. Start with the override (Docker Compose 2.24+):
+   ```bash
+   docker compose -f docker-compose.oracle-app.yml -f docker-compose.oracle-tls.yml up -d --build
+   curl -fsS https://highlight-api.duckdns.org/health
+   ```
+5. Point the frontend proxies at HTTPS and redeploy the frontend:
+   `frontend/vercel.json` → `"destination": "https://<API_DOMAIN>/api/:path*"`,
+   `netlify.toml` → `to = "https://<API_DOMAIN>/api/:splat"`.
+6. Only after the proxied site works: **remove port 8000** from the Security
+   List and iptables. The override already stops Docker publishing it.
+
+### 7b. Auth settings for a shared deployment
+
+| Variable | Production value | Why |
+|---|---|---|
+| `AUTH_DEV_LINKS` | `false` (default) | `true` returns password-reset links in API responses — local development only. |
+| `SIGNUP_VERIFY_LINK_FALLBACK` | `true` until SMTP works, then `false` | Shows the verification link to the person who just signed up when email can't be sent. |
+| `AUTH_RATE_*` | defaults | In-memory limits; valid while the API runs as one process. |
+
 ---
 
 ## 8. Verify end to end

@@ -21,6 +21,7 @@ const ROLE_LABELS: Record<string, string> = {
 export default function AccountSettingsPage() {
   const user = useAuthStore((s) => s.user);
   const fetchCurrentUser = useAuthStore((s) => s.fetchCurrentUser);
+  const establishSession = useAuthStore((s) => s.establishSession);
   const { me } = useBilling();
 
   const [name, setName] = useState(user?.full_name ?? "");
@@ -58,7 +59,12 @@ export default function AccountSettingsPage() {
     }
     setSavingPw(true);
     try {
-      await api.post("/users/me/password", { current_password: curPw, new_password: newPw });
+      const res = await api.post<{ access_token?: string }>("/users/me/password", {
+        current_password: curPw,
+        new_password: newPw,
+      });
+      // The password change revokes old session tokens; keep this session on the new one.
+      if (res.data.access_token) await establishSession(res.data.access_token);
       setCurPw("");
       setNewPw("");
       setConfirmPw("");

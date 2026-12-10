@@ -1,0 +1,42 @@
+# ─────────────────────────────────────────────────────────────────────────
+# OPTIONAL override: serve the API over HTTPS and stop exposing :8000.
+#
+# Today the Vercel/Netlify proxy reaches the backend at http://<IP>:8000, so
+# that hop (which carries passwords and session tokens) is unencrypted. With
+# this override, Caddy terminates TLS on :443 and the backend is reachable only
+# on the internal Docker network.
+#
+# Prerequisites (see docs/DEPLOY_ORACLE.md §7a):
+#   * API_DOMAIN in .env, with DNS pointing at this VM
+#   * ports 80 + 443 open in the OCI Security List and iptables
+#   * Docker Compose 2.24+ (for `!reset`)
+#
+# Run:
+#   docker compose -f docker-compose.oracle-app.yml -f docker-compose.oracle-tls.yml up -d --build
+# ─────────────────────────────────────────────────────────────────────────
+services:
+  backend:
+    # Remove the public 8000:8000 mapping from the base file.
+    ports: !reset []
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: highlight_caddy
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile.api:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

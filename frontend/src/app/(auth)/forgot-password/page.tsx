@@ -9,7 +9,6 @@ import { toast } from "@/store/toastStore";
 
 interface ForgotResponse {
   message: string;
-  emailed: boolean;
   dev_url?: string | null;
 }
 
@@ -26,7 +25,6 @@ export default function ForgotPasswordPage() {
         email: email.trim(),
       });
       setResult(res.data);
-      if (res.data.emailed) toast.success("Reset link sent — check your inbox.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Something went wrong.");
     } finally {

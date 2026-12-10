@@ -88,14 +88,14 @@ export default function SignupPage() {
   const resend = async () => {
     setResending(true);
     try {
-      const r = await api.post<{ message: string; emailed: boolean; dev_url?: string | null }>(
+      const r = await api.post<{ message: string; dev_url?: string | null }>(
         "/auth/resend-verification",
         { email: email.trim() },
       );
       setResult((prev) =>
-        prev ? { ...prev, emailed: r.data.emailed, dev_verify_url: r.data.dev_url ?? null } : prev,
+        prev ? { ...prev, dev_verify_url: r.data.dev_url ?? prev.dev_verify_url ?? null } : prev,
       );
-      toast.success(r.data.emailed ? "Verification email re-sent." : "Verification link refreshed.");
+      toast.success(r.data.message);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't resend the email.");
     } finally {

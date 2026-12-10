@@ -76,6 +76,24 @@ class Settings(BaseSettings):
     # *.vercel.app / *.netlify.app would trust deployments owned by anyone.
     FRONTEND_ORIGINS: str = ""
 
+    # ── Auth link delivery ───────────────────────────────────────────────
+    # When SMTP is off, should password-reset and resend-verification links be
+    # returned in the API response? Only for local development: in any shared
+    # deployment this hands a reset token for ANY account to whoever asks.
+    AUTH_DEV_LINKS: bool = False
+    # When SMTP is off, return the verification link to the person who just
+    # signed up. Lower risk than the above (the caller created the account), and
+    # keeps the demo usable without email. Set False once SMTP is configured.
+    SIGNUP_VERIFY_LINK_FALLBACK: bool = True
+
+    # ── Auth rate limits (per process, in memory) ────────────────────────
+    # Requests allowed per window, per client IP and per target email.
+    AUTH_RATE_WINDOW_SECONDS: int = 900
+    AUTH_RATE_MAX_PER_IP: int = 100
+    AUTH_RATE_MAX_PER_EMAIL: int = 10
+    # Stricter cap for endpoints that send email.
+    AUTH_RATE_MAX_EMAIL_SENDS: int = 3
+
     @property
     def cors_allow_origins(self) -> list[str]:
         """Local dev origins + FRONTEND_BASE_URL + any configured extras."""

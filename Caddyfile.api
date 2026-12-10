@@ -1,0 +1,24 @@
+# ─────────────────────────────────────────────────────────────────────────
+# TLS front for the API box (Oracle app instance). Used by
+# docker-compose.oracle-tls.yml — NOT active unless that override is applied.
+#
+# API_DOMAIN must be a hostname whose DNS A record points at this VM (e.g. a
+# free DuckDNS subdomain). Caddy obtains and renews a Let's Encrypt
+# certificate for it automatically; ports 80 and 443 must be open for that.
+# ─────────────────────────────────────────────────────────────────────────
+{$API_DOMAIN} {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	handle /health {
+		reverse_proxy backend:8000
+	}
+
+	# Nothing else is served from this host.
+	handle {
+		respond 404
+	}
+}

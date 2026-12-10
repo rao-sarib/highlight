@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, select
 
 from app.api.dependencies import get_current_user, verify_admin
-from app.core.security import hash_password, verify_password
+from app.core.security import create_access_token, hash_password, verify_password
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.user_schema import PasswordChange, UserRead, UserRoleUpdate, UserUpdate
@@ -67,7 +67,15 @@ def change_password(
     current_user.hashed_password = hash_password(body.new_password)
     db.add(current_user)
     db.commit()
-    return {"status": "updated"}
+    # Changing the password revokes every existing session token (they carry
+    # the old password fingerprint). Hand this session a fresh one.
+    return {
+        "status": "updated",
+        "access_token": create_access_token(
+            subject=str(current_user.id), hashed_password=current_user.hashed_password
+        ),
+        "token_type": "bearer",
+    }
 
 
 # ── List all users (Admin) ───────────────────────────────

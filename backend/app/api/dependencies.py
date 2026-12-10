@@ -10,7 +10,7 @@ from jose import JWTError
 from sqlmodel import Session, select
 
 from app.core.plans import get_plan
-from app.core.security import decode_access_token
+from app.core.security import PWD_FP_CLAIM, decode_access_token, fingerprint_matches
 from app.db.session import get_db
 from app.models.admin import Admin
 from app.models.user import User, UserRole
@@ -57,6 +57,13 @@ def get_current_user(
 
     user = db.exec(select(User).where(User.id == user_uuid)).first()
     if user is None:
+        raise credentials_exception
+    # Tokens minted since the password-fingerprint change carry `pfp`; once the
+    # password changes they no longer match and are rejected. Tokens issued
+    # before that change have no claim and stay valid until they expire.
+    if PWD_FP_CLAIM in payload and not fingerprint_matches(
+        payload[PWD_FP_CLAIM], user.hashed_password
+    ):
         raise credentials_exception
     return user
 

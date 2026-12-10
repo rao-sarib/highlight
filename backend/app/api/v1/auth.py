@@ -91,17 +91,35 @@ class ResetPasswordRequest(BaseModel):
 
 
 # ── Email helpers ─────────────────────────────────────────
+def _email_link_origins() -> set[str]:
+    """Origins allowed as the base of emailed links: the deployed frontend(s) only.
+
+    Deliberately narrower than the CORS allowlist, which also carries the
+    hard-coded localhost dev origins. Honouring those here would let a crafted
+    request make the server email a real user a link to their own machine —
+    not a token leak, but a dead link that reads as a bug. They are allowed
+    back in only when AUTH_DEV_LINKS marks this as local development.
+    """
+    origins = {
+        o.strip().rstrip("/")
+        for o in [settings.FRONTEND_BASE_URL, *settings.FRONTEND_ORIGINS.split(",")]
+        if o.strip()
+    }
+    if settings.AUTH_DEV_LINKS:
+        origins.update(o.rstrip("/") for o in settings.cors_allow_origins)
+    return origins
+
+
 def _frontend_base(request: Request) -> str:
     """Base URL for links in emails.
 
-    Uses the request's Origin only when it is on the configured CORS allowlist
-    (settings.cors_allow_origins). An unchecked Origin/Referer would let a caller
-    request a reset for someone else with `Origin: https://attacker.example`,
-    so the victim's email would carry their token to the attacker's site.
+    Uses the request's Origin only when it is a known deployed frontend. An
+    unchecked Origin/Referer would let a caller request a reset for someone
+    else with `Origin: https://attacker.example`, so the victim's email would
+    carry their token to the attacker's site.
     """
-    allowed = settings.cors_allow_origins
     origin = (request.headers.get("origin") or "").strip().rstrip("/")
-    if origin and origin in allowed:
+    if origin and origin in _email_link_origins():
         return origin
     configured = (settings.FRONTEND_BASE_URL or "").strip().rstrip("/")
     if configured.startswith(("http://", "https://")):

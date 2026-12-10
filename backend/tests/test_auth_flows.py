@@ -206,6 +206,15 @@ class TestLinkPoisoning:
         assert "attacker.example" not in body
         assert "https://app.example.com/reset-password?token=" in body
 
+    def test_localhost_origin_ignored_in_production(self, auth_client, user, smtp_on):
+        """The CORS allowlist carries localhost; the email-link allowlist must not."""
+        auth_client.post(
+            "/api/v1/auth/forgot-password",
+            json={"email": user.email},
+            headers={"Origin": "http://localhost:3000"},
+        )
+        assert "https://app.example.com/reset-password?token=" in smtp_on[0]["body"]
+
     def test_allow_listed_origin_is_used(self, auth_client, user, smtp_on, monkeypatch):
         monkeypatch.setattr(settings, "FRONTEND_ORIGINS", "https://preview.example.com")
         auth_client.post(

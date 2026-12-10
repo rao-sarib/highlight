@@ -219,7 +219,7 @@ This repository is source-available for portfolio and recruitment evaluation pur
 
 ## Team
 
-Built as a Final Year Project at HiTec University, Lahore, by a team of three.
+Built as a Final Year Project at HITEC University, Taxila, Pakistan, by a team of three.
 
 | Contributor | Contribution |
 |---|---|
@@ -233,3 +233,35 @@ Documentation was a shared effort across the team.
 > after the project was complete, so `git log` reflects the publishing account
 > rather than per-person authorship. The table above is the accurate split of
 > work.
+
+### My contributions
+
+My own work on this project, as set out in the table above:
+
+- **Project lead** — scope, planning, and coordination across the three of us.
+- **Frontend** — the Next.js / React application: the dashboard, project views,
+  the analysis and visibility pages, and the auth screens.
+  See [`frontend/src/app/`](frontend/src/app/).
+- **Database design** — the schema the application is built on: users, projects,
+  page audits, generated content, embeddings, and scan history.
+  See [`backend/app/models/`](backend/app/models/).
+- **System integration** — wiring the frontend to the API, and the API to
+  Postgres, pgvector, and the Temporal workflow engine.
+- **Deployment** — Docker Compose for the split backend, the two-instance cloud
+  setup, and the frontend hosting and proxy configuration.
+  See [`docker-compose.oracle-app.yml`](docker-compose.oracle-app.yml),
+  [`docker-compose.oracle-data.yml`](docker-compose.oracle-data.yml), and
+  [`docs/DEPLOY_ORACLE.md`](docs/DEPLOY_ORACLE.md).
+
+Since the project was submitted I have also done a **security pass on the
+authentication flows**, which is mine alone:
+stopping password-reset links from being returned in API responses, rejecting a
+forged `Origin` header when building emailed links, making reset links
+single-use, revoking other sessions when a password changes, and rate limiting
+the auth endpoints. See
+[`backend/app/api/v1/auth.py`](backend/app/api/v1/auth.py),
+[`backend/app/core/rate_limit.py`](backend/app/core/rate_limit.py), and the
+tests in [`backend/tests/test_auth_flows.py`](backend/tests/test_auth_flows.py).
+
+The backend APIs and services were written by Eman Ali; the security pass above
+changed parts of that code but is not a claim to have authored it.

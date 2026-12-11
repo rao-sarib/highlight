@@ -218,8 +218,16 @@ automatically.
 
 ### 7a. Close the plaintext leg (HTTPS to the backend)
 
-The repository ships this as an opt-in override; nothing changes until you
-apply it.
+**Applied on 2026-12-11.** The API is served at
+`https://highlight-api.duckdns.org` with a Let's Encrypt certificate that Caddy
+renews automatically, and both proxies point at that hostname rather than the
+IP. The steps below are kept as the record of how it was done, and for
+rebuilding the box from scratch.
+
+Rolled out in two phases to avoid downtime: Caddy was started first with the
+backend's `8000` mapping still in place, so the certificate could be issued and
+verified while the old path kept serving. Only after the proxies were switched
+was the real override applied, which removes `8000`.
 
 1. Create a DNS name for the API box (e.g. `highlight-api.duckdns.org`) with an
    A record pointing at the VM's public IP.

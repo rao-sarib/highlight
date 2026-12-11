@@ -5,7 +5,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "http://84.12.157.116:8000/api/:path*"
+      "destination": "https://highlight-api.duckdns.org/api/:path*"
     }
   ]
 }

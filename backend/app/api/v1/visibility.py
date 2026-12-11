@@ -22,9 +22,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from app.api.dependencies import get_current_user, require_feature
+from app.api.dependencies import get_current_user, get_owned_project, require_feature
 from app.core.plans import FEATURE_VISIBILITY, get_plan
-from app.models.project import Project
 from app.models.user import User
 from app.models.visibility_scan import VisibilityScan
 from app.db.session import get_db
@@ -114,13 +113,6 @@ class ScanHistoryEntry(BaseModel):
     created_at: datetime
 
 
-def _get_owned_project_or_404(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
 def _rating_for(share_of_voice: float) -> str:
     if share_of_voice >= 50:
         return "high"
@@ -157,7 +149,7 @@ async def calculate_visibility_score(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature(FEATURE_VISIBILITY)),
 ) -> VisibilityResponse:
-    project = _get_owned_project_or_404(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
 
     if not geo_service.is_configured:
         raise HTTPException(
@@ -258,7 +250,7 @@ def latest_scan(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> VisibilityResponse | None:
-    _get_owned_project_or_404(db, project_id, current_user.id)
+    get_owned_project(db, project_id, current_user.id)
     scan = db.exec(
         select(VisibilityScan)
         .where(VisibilityScan.project_id == project_id)
@@ -280,7 +272,7 @@ def list_scan_history(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[ScanHistoryEntry]:
-    _get_owned_project_or_404(db, project_id, current_user.id)
+    get_owned_project(db, project_id, current_user.id)
     scans = db.exec(
         select(VisibilityScan)
         .where(VisibilityScan.project_id == project_id)

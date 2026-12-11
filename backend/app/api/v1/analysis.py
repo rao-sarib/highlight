@@ -20,10 +20,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_owned_project
 from app.core.plans import FEATURE_ACTION_PLAN, get_plan
 from app.db.session import get_db
-from app.models.project import Project
 from app.models.user import User
 from app.models.visibility_scan import VisibilityScan
 from app.services.cache_service import get_latest_for_feature, upsert_cached
@@ -132,20 +131,13 @@ def _build_strengths(
     return wins
 
 
-def _owned(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
 @router.get("/{project_id}/latest", response_model=AnalysisReport | None, summary="Restore last full analysis")
 def latest_analysis(
     project_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> AnalysisReport | None:
-    _owned(db, project_id, current_user.id)
+    get_owned_project(db, project_id, current_user.id)
     row = get_latest_for_feature(db, project_id, FEATURE)
     if row is None:
         return None
@@ -166,7 +158,7 @@ async def run_full_analysis(
 ) -> AnalysisReport:
     # Role gate first: only roles permitted the full report may run analysis.
     assert_role_allows(db, current_user, FEATURE_ACTION_PLAN)
-    project = _owned(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     plan = get_plan(current_user.plan)
     # Free tier may RUN analysis (teaser score) but the full report is gated.
     full_report = FEATURE_ACTION_PLAN in plan.features

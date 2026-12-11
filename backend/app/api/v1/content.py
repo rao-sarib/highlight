@@ -13,11 +13,10 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 from temporalio.client import Client
 
-from app.api.dependencies import get_current_user, require_feature
+from app.api.dependencies import get_current_user, get_owned_project, require_feature
 from app.core.plans import FEATURE_CONTENT
 from app.db.session import get_db
 from app.models.content import Content, ContentStatus, ContentType
-from app.models.project import Project
 from app.models.user import User
 from app.services.llm_service import llm_service
 from app.services.project_context import effective_niche, resolve_keyword
@@ -60,13 +59,6 @@ class ContentRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
-def _get_owned_project_or_404(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.owner_id != user_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
 async def _get_temporal_client() -> Client:
     return await Client.connect(TEMPORAL_SERVER_URL, namespace=TEMPORAL_NAMESPACE)
 
@@ -77,7 +69,7 @@ async def generate_content(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature(FEATURE_CONTENT)),
 ) -> ContentWorkflowResponse:
-    project = _get_owned_project_or_404(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     topic = await resolve_keyword(project, body.topic)
     try:
         client = await _get_temporal_client()
@@ -131,7 +123,7 @@ async def generate_content_direct(
     GEO content (direct answer + FAQ + schema) for a prompt the brand is not cited
     for. Works without the Temporal worker.
     """
-    project = _get_owned_project_or_404(db, body.project_id, current_user.id)
+    project = get_owned_project(db, body.project_id, current_user.id)
     topic = await resolve_keyword(project, body.topic)
     context_chunks = await rag_service.search_similar(project.id, topic, db=db, top_k=5)
     generated_text = await llm_service.generate_content(
@@ -160,7 +152,7 @@ def list_content_for_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[ContentRead]:
-    _get_owned_project_or_404(db, project_id, current_user.id)
+    get_owned_project(db, project_id, current_user.id)
     content_items = db.exec(
         select(Content)
         .where(Content.project_id == project_id)
@@ -178,5 +170,5 @@ def get_content(
     content = db.get(Content, content_id)
     if content is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Content not found")
-    _get_owned_project_or_404(db, content.project_id, current_user.id)
+    get_owned_project(db, content.project_id, current_user.id)
     return ContentRead.model_validate(content)
